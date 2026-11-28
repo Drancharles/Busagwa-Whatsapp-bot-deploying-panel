@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bot Panel</title>
+<style>
+:root{--bg:#eef1ec;--pane:#fff;--ink:#17231e;--mute:#5d6b64;--line:#cfd6d0;--accent:#0e7c66;--warn:#b4432f;--term:#13201a;--termink:#b9e6cf}
+@media(prefers-color-scheme:dark){:root{--bg:#101713;--pane:#18221c;--ink:#e6efe9;--mute:#93a39a;--line:#2b3a31;--accent:#3fc3a0;--warn:#e07a64;--term:#0a100d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1,h2{margin:0;font-weight:700;letter-spacing:-.01em}h1{font-size:1.4rem}h2{font-size:1.05rem;margin-bottom:10px}
+section{background:var(--pane);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:14px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.coins{font-weight:700;color:var(--accent)}
+label{display:block;font-size:.9rem;color:var(--mute);margin:10px 0 4px}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+button{padding:9px 14px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}button.danger{background:transparent;color:var(--warn);border-color:var(--warn)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.end{margin-top:12px}
+.bot{border-top:1px solid var(--line);padding:12px 0}.bot:first-of-type{border-top:0}
+.bot b{font-size:1.02rem}.meta{color:var(--mute);font-size:.88rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--line);margin-right:6px}.dot.on{background:var(--accent)}
+.bot button{padding:6px 10px;font-size:.88rem}
+pre{background:var(--term);color:var(--termink);border-radius:8px;padding:12px;height:260px;overflow:auto;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:10px 0 0}
+.err{color:var(--warn);min-height:1.4em;margin:8px 0 0;font-size:.92rem}
+.small{width:90px}
+.btn{display:inline-block;padding:9px 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;font-weight:600}
+.contact{margin:12px 0 0;font-size:.95rem}.contact a{color:var(--accent);font-weight:600}
+@media(prefers-reduced-motion:no-preference){button{transition:opacity .15s}button:active{opacity:.7}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = async (p, body, method) => {
+  const r = await fetch('/api/' + p, { method: method || (body ? 'POST' : 'GET'), headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Request failed');
+  return d;
+};
+const CONTACTS = ['256740736550', '25675622160'];
+const contactHtml = () => `<p class="contact">Need coins? Message the admin on WhatsApp: ${CONTACTS.map(n => `<a href="https://wa.me/${n}" target="_blank" rel="noopener">+${n}</a>`).join(' or ')}</p>`;
+let es = null, state = null;
+const fmtPlan = p => `${p.name}: ${p.ram_mb >= 1024 ? p.ram_mb / 1024 + ' GB' : p.ram_mb + ' MB'} RAM, ${p.disk_mb >= 1024 ? p.disk_mb / 1024 + ' GB' : p.disk_mb + ' MB'} disk, ${p.cpu} CPU, ${p.price} coins/30 days`;
+
+function authView() {
+  $('#app').innerHTML = `<section><h1>Bot Panel</h1><p class="meta">Deploy your WhatsApp bot with a session ID.</p>
+  <label for="u">Username</label><input id="u" autocomplete="username">
+  <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+  <div class="row end"><button class="primary" data-a="login">Log in</button><button class="ghost" data-a="signup">Create account</button></div>
+  <p class="err" id="e"></p>${contactHtml()}</section>`;
+}
+function dashView() {
+  const { user, plans, bots } = state;
+  $('#app').innerHTML = `<header><h1>Bot Panel</h1><div class="row"><span>${esc(user.username)}${user.is_admin ? ' (admin)' : ''}</span>
+    <span class="coins">${user.is_admin ? '∞ Unlimited coins' : user.coins + ' coins'}</span><button class="ghost" data-a="logout">Log out</button></div></header>
+  ${user.is_admin ? `<section id="adm"><h2>Admin dashboard</h2><p class="meta" id="stats"></p>
+    <label for="gu">Give coins to a user</label>
+    <div class="row"><input id="gu" placeholder="Username" style="flex:1;min-width:120px"><input id="ga" type="number" placeholder="Coins" class="small"><button class="primary" data-a="give">Give coins</button></div>
+    <h2 style="margin-top:18px">Users</h2><div id="users"></div>
+    <h2 style="margin-top:18px">Recent coin activity</h2><div id="txs" class="meta"></div>
+    <div class="row end"><a class="btn" href="/api/admin/backup">Download database backup</a></div></section>` : ''}
+  <section><h2>Deploy a bot</h2>
+    <label for="n">Bot name</label><input id="n" maxlength="30">
+    <label for="s">WhatsApp session ID</label><input id="s" type="password" autocomplete="off">
+    <label for="pl">Plan</label><select id="pl">${plans.map(p => `<option value="${p.id}">${esc(fmtPlan(p))}</option>`).join('')}</select>
+    <div class="row end"><button class="primary" data-a="deploy">Deploy bot</button></div>
+    <p class="err" id="e"></p>${user.is_admin ? '' : contactHtml()}</section>
+  <section><h2>${user.is_admin ? 'All bots' : 'Your bots'}</h2>${bots.length ? bots.map(b => {
+    const p = plans.find(x => x.id === b.plan_id) || {};
+    return `<div class="bot"><b>${esc(b.name)}</b> <span class="meta"><span class="dot ${b.running ? 'on' : ''}"></span>${b.running ? 'Running' : 'Stopped'} · ${esc(p.name || '')} · ${b.expires_at > Date.now() + 3650 * 86400000 ? 'never expires' : 'expires ' + new Date(b.expires_at).toLocaleDateString()}</span>
+    <div class="row" style="margin-top:8px"><button data-a="start" data-id="${b.id}">Start</button><button class="ghost" data-a="stop" data-id="${b.id}">Stop</button>
+    <button class="ghost" data-a="restart" data-id="${b.id}">Restart</button><button class="ghost" data-a="renew" data-id="${b.id}">Renew</button>
+    <button class="ghost" data-a="logs" data-id="${b.id}">Logs</button><button class="danger" data-a="del" data-id="${b.id}">Delete</button></div></div>`;
+  }).join('') : '<p class="meta">No bots yet. Paste a session ID above and deploy your first one.</p>'}
+  <pre id="log" hidden></pre></section>
+`;
+  if (user.is_admin) loadUsers();
+}
+async function loadUsers() {
+  const [us, st, tx] = await Promise.all([api('admin/users'), api('admin/stats'), api('admin/tx')]);
+  $('#stats').textContent = `${st.users} users · ${st.bots} bots (${st.running} running) · ${st.coins} coins held by users`;
+  $('#txs').innerHTML = tx.length ? tx.map(t => `${esc(t.username)}: ${t.amount > 0 ? '+' : ''}${t.amount} · ${esc(t.note)} · ${new Date(t.at).toLocaleString()}`).join('<br>') : 'Nothing yet.';
+  $('#users').innerHTML = us.map(u => `<div class="bot"><b>${esc(u.username)}</b> <span class="meta">${u.is_admin ? 'admin' : u.coins + ' coins'}${u.banned ? ' · banned' : ''}</span>
+  ${u.is_admin ? '' : `<div class="row" style="margin-top:8px"><input class="small" id="c${u.id}" type="number" placeholder="Coins"><button data-a="coins" data-id="${u.id}">Add coins</button>
+  <button class="${u.banned ? 'ghost' : 'danger'}" data-a="ban" data-id="${u.id}" data-b="${u.banned ? 0 : 1}">${u.banned ? 'Unban' : 'Ban'}</button></div>`}</div>`).join('')
+  + `<h2 style="margin-top:16px">Plans</h2>` + state.plans.map(p => `<div class="row" style="margin-bottom:6px"><span class="meta" style="flex:1">${esc(fmtPlan(p))}</span><button class="ghost" data-a="plan" data-id="${p.id}">Edit</button></div>`).join('');
+}
+async function refresh() { try { state = await api('me'); dashView(); } catch { authView(); } }
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const a = b.dataset.a, id = b.dataset.id, err = m => { const el = $('#e'); if (el) el.textContent = m; else alert(m); };
+  try {
+    if (a === 'login' || a === 'signup') { await api(a, { username: $('#u').value, password: $('#p').value }); return refresh(); }
+    if (a === 'logout') { await api('logout', {}); if (es) es.close(); return authView(); }
+    if (a === 'deploy') { await api('deploy', { name: $('#n').value, session: $('#s').value, plan_id: +$('#pl').value }); await refresh(); return setTimeout(refresh, 4000); }
+    if (a === 'del') { if (!confirm('Delete this bot? This cannot be undone.')) return; await api('bots/' + id, null, 'DELETE'); return refresh(); }
+    if (a === 'logs') {
+      const pre = $('#log'); pre.hidden = false; pre.textContent = ''; if (es) es.close();
+      es = new EventSource('/api/bots/' + id + '/logs');
+      es.onmessage = m => { pre.textContent += JSON.parse(m.data) + (JSON.parse(m.data).endsWith('\n') ? '' : '\n'); pre.scrollTop = pre.scrollHeight; };
+      return;
+    }
+    if (a === 'give') { const u = $('#gu').value, n = $('#ga').value; await api('admin/coins', { username: u, amount: n }); alert('Done: ' + n + ' coins for ' + u); return refresh(); }
+    if (a === 'coins') { await api('admin/coins', { id: +id, amount: $('#c' + id).value }); return refresh(); }
+    if (a === 'ban') { await api('admin/ban', { id: +id, banned: b.dataset.b === '1' }); return refresh(); }
+    if (a === 'plan') {
+      const p = state.plans.find(x => x.id == id);
+      const v = prompt('name, RAM (MB), disk (MB), CPU, price', [p.name, p.ram_mb, p.disk_mb, p.cpu, p.price].join(', ')); if (!v) return;
+      const [name, ram_mb, disk_mb, cpu, price] = v.split(',').map(s => s.trim());
+      await api('admin/plan', { id: +id, name, ram_mb, disk_mb, cpu, price }); return refresh();
+    }
+    await api('bots/' + id + '/' + a, {}); setTimeout(refresh, 1500);
+  } catch (x) { a === 'give' ? alert(x.message) : err(x.message); }
+});
+refresh(); setInterval(() => { if (state && !document.hidden && !document.activeElement.matches('input,select')) refresh(); }, 15000);
+</script>
+</body>
+</html>
